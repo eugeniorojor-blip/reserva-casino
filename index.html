@@ -61,7 +61,8 @@ a { color: var(--red); }
 .tab { flex: 1; border: none; background: transparent; color: var(--muted); padding: 10px; border-radius: 9px; font-weight: 600; font-size: 14px; }
 .tab.active { background: var(--red); color: #fff; }
 
-.auth-form { display: flex; flex-direction: column; gap: 14px; }
+.auth-form, .field-form { display: flex; flex-direction: column; gap: 14px; }
+.field-form .btn-primary { align-self: flex-start; padding: 11px 22px; }
 .auth-form label, .field label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink); font-weight: 600; }
 .auth-form input, .auth-form select, .field input, .field select {
   background: #fff; border: 1px solid var(--border); color: var(--text);
@@ -96,6 +97,7 @@ a { color: var(--red); }
 .user-chip strong { color: var(--ink); }
 .badge-role { font-size: 10px; text-transform: uppercase; letter-spacing: .5px; background: var(--red); color: #fff; padding: 2px 7px; border-radius: 20px; margin-left: 6px; }
 .badge-role.admin { background: var(--ink); color: #fff; }
+.badge-role.agent { background: var(--green); color: #fff; }
 
 /* ---------- VIEW ---------- */
 .view { max-width: 1040px; margin: 0 auto; padding: 28px 24px 60px; }
@@ -323,6 +325,7 @@ function slotEnd(slot) {
   return `${eh}:${em}`;
 }
 function currentUser() { return DB.users.find((u) => u.id === DB.session) || null; }
+function roleLabel(role) { return role === 'admin' ? 'Operador' : role === 'agent' ? 'Agente' : 'Estudiante'; }
 
 /* Ambiente de prueba: genera un correo automático cuando se deja en blanco */
 function slugEmail(name) {
@@ -447,7 +450,7 @@ function enterApp() {
   $('#auth-screen').classList.add('hidden');
   $('#app').classList.remove('hidden');
   const u = currentUser();
-  $('#user-chip').innerHTML = `<strong>${esc(u.name)}</strong><span class="badge-role ${u.role}">${u.role === 'admin' ? 'Operador' : 'Estudiante'}</span>`;
+  $('#user-chip').innerHTML = `<strong>${esc(u.name)}</strong><span class="badge-role ${u.role}">${roleLabel(u.role)}</span>`;
   $('#logout-btn').onclick = logout;
   activeView = u.role === 'admin' ? 'piso' : 'reservar';
   renderNav();
@@ -461,6 +464,14 @@ function navItems() {
       { id: 'piso', label: 'Piso en vivo' },
       { id: 'reservas', label: 'Reservas' },
       { id: 'usuarios', label: 'Usuarios' },
+      { id: 'agentes', label: 'Agentes' },
+      { id: 'politica', label: 'Política' },
+    ];
+  }
+  if (u.role === 'agent') {
+    return [
+      { id: 'reservar', label: 'Reservar' },
+      { id: 'mias', label: 'Mis reservas' },
       { id: 'politica', label: 'Política' },
     ];
   }
@@ -496,6 +507,7 @@ function renderView() {
     case 'piso': v.innerHTML = ''; renderPiso(v); break;
     case 'reservas': v.innerHTML = ''; renderAdminReservas(v); break;
     case 'usuarios': v.innerHTML = ''; renderUsuarios(v); break;
+    case 'agentes': v.innerHTML = ''; renderAgentes(v); break;
     case 'politica': v.innerHTML = ''; renderPolitica(v); break;
   }
 }
@@ -891,6 +903,99 @@ function renderUsuarios(root) {
       pill.textContent = 'Activo';
       actions.appendChild(pill);
     }
+    list.appendChild(item);
+  });
+  root.appendChild(list);
+}
+
+/* =========================================================================
+   VISTA OPERADOR · AGENTES
+   ========================================================================= */
+const AGENT_AREAS = ['Recepción', 'Piso', 'Soporte', 'Cocina'];
+
+function renderAgentes(root) {
+  root.innerHTML = `<div class="page-head"><h2>Agentes</h2><p>Crea y administra al personal de atención del casino.</p></div>`;
+
+  // --- Formulario para crear un agente ---
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `<h3>Nuevo agente</h3>
+    <form id="agent-form" class="field-form">
+      <div class="row">
+        <label class="field">Nombre
+          <input type="text" id="agent-name" placeholder="Nombre y apellido" autocomplete="off" />
+        </label>
+        <label class="field">Correo (opcional)
+          <input type="text" id="agent-email" placeholder="nombre@uautonoma.cl" autocomplete="off" />
+        </label>
+      </div>
+      <div class="row">
+        <label class="field">Área
+          <select id="agent-area">${AGENT_AREAS.map((a) => `<option value="${esc(a)}">${esc(a)}</option>`).join('')}</select>
+        </label>
+        <label class="field">Teléfono (opcional)
+          <input type="text" id="agent-phone" placeholder="+56 9 ..." autocomplete="off" />
+        </label>
+      </div>
+      <p class="form-error" id="agent-error"></p>
+      <button type="submit" class="btn-primary">Crear agente</button>
+    </form>`;
+  root.appendChild(card);
+
+  card.querySelector('#agent-form').onsubmit = (e) => {
+    e.preventDefault();
+    const err = card.querySelector('#agent-error');
+    const name = card.querySelector('#agent-name').value.trim();
+    let email = card.querySelector('#agent-email').value.trim().toLowerCase();
+    const area = card.querySelector('#agent-area').value;
+    const phone = card.querySelector('#agent-phone').value.trim();
+    if (!name) { err.textContent = 'Escribe el nombre del agente.'; return; }
+    if (!email) email = slugEmail(name);
+    while (DB.users.some((u) => u.email === email)) email = slugEmail(name);
+
+    DB.users.push({
+      id: uid(), name, email, password: '', role: 'agent', area, phone,
+      strikes: 0, blocked: false, createdAt: Date.now(),
+    });
+    save();
+    toast('Agente creado.', 'ok');
+    renderView();
+  };
+
+  // --- Listado de agentes existentes ---
+  const agents = DB.users.filter((u) => u.role === 'agent');
+  if (!agents.length) {
+    root.insertAdjacentHTML('beforeend', `<div class="empty"><div class="big">🧑‍💼</div><p>Aún no hay agentes. Crea el primero arriba.</p></div>`);
+    return;
+  }
+  const list = document.createElement('div');
+  list.className = 'list';
+  agents.forEach((a) => {
+    const item = document.createElement('div');
+    item.className = 'list-item';
+    const sub = [a.email, a.area, a.phone].filter(Boolean).map(esc).join(' · ');
+    item.innerHTML = `<div class="li-main">
+        <span class="li-title">${esc(a.name)}</span>
+        <span class="li-sub">${sub}</span>
+      </div><div class="li-actions"></div>`;
+    const actions = item.querySelector('.li-actions');
+    const pill = document.createElement('span');
+    pill.className = 'status-pill active';
+    pill.textContent = 'Activo';
+    actions.appendChild(pill);
+    const del = document.createElement('button');
+    del.className = 'btn-ghost btn-sm';
+    del.textContent = 'Eliminar';
+    del.onclick = () => {
+      openModal('Eliminar agente', `¿Quitar a <strong>${esc(a.name)}</strong> del equipo de agentes?`, [
+        { label: 'Cancelar', kind: 'ghost', onClick: closeModal },
+        { label: 'Eliminar', kind: 'danger', onClick: () => {
+            DB.users = DB.users.filter((u) => u.id !== a.id);
+            save(); closeModal(); toast('Agente eliminado.', 'ok'); renderView();
+          } },
+      ]);
+    };
+    actions.appendChild(del);
     list.appendChild(item);
   });
   root.appendChild(list);
